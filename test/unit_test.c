@@ -3891,20 +3891,6 @@ static void mdns_test_fn(struct mg_connection *c, int ev, void *ev_data) {
 
 static int s_mdns_q1_seen, s_mdns_q2_seen;
 
-// The mDNS tests all bind the same fixed port. A UDP port that the previous
-// test just closed is not always reusable immediately (seen on Windows CI), so
-// retry for up to a second before treating a failed bind as an error.
-static struct mg_connection *mdns_listen(struct mg_mgr *mgr,
-                                         mg_event_handler_t fn, void *fn_data) {
-  struct mg_connection *c = NULL;
-  int i;
-  for (i = 0; i < 20 && c == NULL; i++) {
-    c = mg_mdns_listen(mgr, fn, fn_data);
-    if (c == NULL) mg_mgr_poll(mgr, 50);
-  }
-  return c;
-}
-
 // mg_mdns_listen()'s connection closing must clear mgr->mdns, or a later
 // .local resolve dereferences a dangling pointer (mg_resolve() passes
 // c->mgr->mdns straight to sendmdnsreq()).
@@ -3913,7 +3899,7 @@ static void test_mdns_close_clears_mgr(void) {
   char *buf = NULL;
   int i;
   mg_mgr_init(&mgr);
-  ASSERT(mdns_listen(&mgr, fn1, NULL) != NULL);
+  ASSERT(mg_mdns_listen(&mgr, fn1, NULL) != NULL);
   ASSERT(mgr.mdns != NULL);
   mg_close_conn(mgr.mdns);
   ASSERT(mgr.mdns == NULL);
@@ -4006,7 +3992,7 @@ static void test_mdns_response_skips_question(void) {
 
   s_mdns_resp_seen = 0;
   mg_mgr_init(&mgr);
-  listener = mdns_listen(&mgr, mdns_resp_fn, NULL);
+  listener = mg_mdns_listen(&mgr, mdns_resp_fn, NULL);
   ASSERT(listener != NULL);
   sender = mg_connect(&mgr, "udp://224.0.0.251:5353", raw_fn, NULL);
   ASSERT(sender != NULL);
@@ -4100,7 +4086,7 @@ static void test_mdns_service_enumeration(void) {
   s_mdns_listing_saw_http = s_mdns_listing_saw_ipp = false;
 
   mg_mgr_init(&mgr);
-  ASSERT(mdns_listen(&mgr, mdns_listing_responder_fn, NULL) != NULL);
+  ASSERT(mg_mdns_listen(&mgr, mdns_listing_responder_fn, NULL) != NULL);
   // A plain udp:// connection has no multicast group membership and would
   // never see the multicast reply; join the group directly (like
   // mg_mdns_listen() does internally) instead, using mg_multicast_add() --
@@ -4170,7 +4156,7 @@ static void test_mdns_answers_every_question(void) {
 
   s_mdns_q1_seen = s_mdns_q2_seen = 0;
   mg_mgr_init(&mgr);
-  responder = mdns_listen(&mgr, mdns_multiq_responder_fn, NULL);
+  responder = mg_mdns_listen(&mgr, mdns_multiq_responder_fn, NULL);
   ASSERT(responder != NULL);
   if (!mg_mdns_query(responder, "probe.local", MG_DNS_RTYPE_A)) {
     // Some BSD-derived socket stacks (seen on macOS CI) refuse to send from
@@ -4203,7 +4189,7 @@ static void test_mdns(void) {
   s_mdns_req_seen = s_mdns_resp_seen = 0;
   // A single mDNS listener owns both the responder and the resolver role.
   mg_mgr_init(&mgr);
-  c = mdns_listen(&mgr, mdns_test_fn, (void *) "mdns-test");
+  c = mg_mdns_listen(&mgr, mdns_test_fn, (void *) "mdns-test");
   ASSERT(c != NULL);
   c2 = mg_mdns_listen(&mgr, mdns_test_fn, NULL);
   ASSERT(c2 == NULL);  // one owner per manager
@@ -4233,7 +4219,7 @@ static void test_mdns_any_query_answers_hostname(void) {
   s_mdns_any_resp_seen = 0;
   mg_mgr_init(&mgr);
   responder =
-      mdns_listen(&mgr, mdns_any_resp_fn, (void *) "any-test");
+      mg_mdns_listen(&mgr, mdns_any_resp_fn, (void *) "any-test");
   ASSERT(responder != NULL);
   if (!mg_mdns_query(responder, "any-test.local", 255)) {
     // See the matching comment in test_mdns_service_enumeration(): some
@@ -4263,7 +4249,7 @@ static void test_mdns_resolve_uses_cache(void) {
   int i;
 
   mg_mgr_init(&mgr);
-  responder = mdns_listen(&mgr, mdns_cache_responder_fn, NULL);
+  responder = mg_mdns_listen(&mgr, mdns_cache_responder_fn, NULL);
   ASSERT(responder != NULL);
 
   mg_connect(&mgr, "udp://cache-me.local:1", mdns_cache_client_fn,
@@ -4306,7 +4292,7 @@ static void test_mdns_resp_reentrant_close_safe(void) {
   int i;
 
   mg_mgr_init(&mgr);
-  if (mdns_listen(&mgr, mdns_multiq_responder_fn, NULL) == NULL) {
+  if (mg_mdns_listen(&mgr, mdns_multiq_responder_fn, NULL) == NULL) {
     // The previous test's mDNS listener on this same fixed multicast port
     // may not have released it yet by the time this one (re)binds -- seen
     // on Windows CI, where a just-closed UDP socket's address:port isn't
@@ -4350,7 +4336,7 @@ static void test_mdns_resolve_coalesces_pending(void) {
 
   s_mdns_cache_req_count = 0;
   mg_mgr_init(&mgr);
-  ASSERT(mdns_listen(&mgr, mdns_cache_responder_fn, NULL) != NULL);
+  ASSERT(mg_mdns_listen(&mgr, mdns_cache_responder_fn, NULL) != NULL);
 
   mg_connect(&mgr, "udp://shared-lookup.local:1", mdns_cache_client_fn,
             &connected1);
