@@ -2647,19 +2647,28 @@ static size_t handle_mdns_query(struct mg_connection *c, size_t ofs) {
       *p |= 0xC0, p += 2;
       p = build_a_record(c, p, req.addr);
     } else if (rr.atype == MG_DNS_RTYPE_TXT) {
-      if ((sizeof(*h) + req.r->srvcproto.len + 8 + req.r->txt.len + 10) >
-          sizeof(buf))  // srv name + TXT
+      // RFC-6763 6: the TXT record is owned by the service instance name,
+      // <respname>.<srvcproto>.local, not by the bare service type
+      if (respname->buf == NULL || respname->len == 0) return n;
+      if ((sizeof(*h) + respname->len + 1 + req.r->srvcproto.len + 8 +
+           req.r->txt.len + 10) > sizeof(buf))  // name + srv name + TXT
         return n;
+      *p++ = (uint8_t) respname->len;
+      memcpy(p, respname->buf, respname->len), p += respname->len;
       p = build_srv_name(p, req.r);
       p = build_txt_record(p, req.r);
     } else if (rr.atype == MG_DNS_RTYPE_SRV) {  // serve SRV + A
       uint8_t *o, *aux;
       uint16_t offset;
       if (respname->buf == NULL || respname->len == 0) return n;
-      if ((sizeof(*h) + req.r->srvcproto.len + 8 + respname->len + 19 + 2 +
-           14) > sizeof(buf))  // srv name + SRV + 2 + A
+      if ((sizeof(*h) + respname->len + 1 + req.r->srvcproto.len + 8 +
+           respname->len + 19 + 2 + 14) > sizeof(buf))  // name + SRV + 2 + A
         return n;
       h->num_other_prs = mg_htons(1);  // 1 additional record
+      // RFC-6763 5: the SRV record is owned by the service instance name,
+      // <respname>.<srvcproto>.local, not by the bare service type
+      *p++ = (uint8_t) respname->len;
+      memcpy(p, respname->buf, respname->len), p += respname->len;
       p = build_srv_name(p, req.r);
       o = p - 7;  // point to '.local' label (\x05local\x00)
       aux = p;
