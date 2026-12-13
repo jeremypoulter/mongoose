@@ -2890,6 +2890,27 @@ static void test_dns(void) {
     ASSERT(strcmp(dm.name, "abc.local") == 0);
   }
 
+  {
+    // .local must be matched case-insensitively (RFC 6762 16) and a
+    // trailing root dot must be tolerated; both must route to the mDNS
+    // resolver rather than falling through to ordinary unicast DNS, shown
+    // here by the distinct "no mDNS listener" error each produces.
+    const char *mdns_urls[] = {"http://foo.LOCAL", "http://foo.local."};
+    size_t k;
+    for (k = 0; k < sizeof(mdns_urls) / sizeof(mdns_urls[0]); k++) {
+      struct mg_mgr mgr2;
+      char *buf2 = NULL;
+      int i;
+      mg_mgr_init(&mgr2);
+      mg_http_connect(&mgr2, mdns_urls[k], fn1, &buf2);
+      for (i = 0; i < 50 && buf2 == NULL; i++) mg_mgr_poll(&mgr2, 1);
+      ASSERT(buf2 != NULL &&
+             strcmp(buf2, "no mDNS listener, see mg_mdns_listen()") == 0);
+      mg_free(buf2);
+      mg_mgr_free(&mgr2);
+    }
+  }
+
   test_dns_error("udp://127.0.0.1:12345", "DNS timeout");
   test_dns_error("", "resolver");
   test_dns_error("tcp://0.0.0.0:0", "DNS error");
@@ -3798,6 +3819,40 @@ static void u1(struct mg_connection *c, int ev, void *ev_data) {
     mg_iobuf_free(&c->recv);
   }
   (void) ev_data;
+}
+
+static int s_mdns_case_req_seen;
+
+static void mdns_case_fn(struct mg_connection *c, int ev, void *ev_data) {
+  if (ev == MG_EV_MDNS_REQ) s_mdns_case_req_seen++;
+  (void) c, (void) ev_data;
+}
+
+// RFC 6762 16: the responder must match the .local suffix case-insensitively
+static void test_mdns_query_local_case(void) {
+  struct mg_mgr mgr;
+  struct mg_connection *sender;
+  int i;
+  // clang-format off
+  uint8_t pkt[] = {
+      0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0,  // header: 1 question
+      7, 'M', 'D', 'N', 'S', '-', 'C', 'I', 5, 'L', 'O', 'C', 'A', 'L', 0,
+      0, 1, 0, 1,  // A IN
+  };
+  // clang-format on
+  s_mdns_case_req_seen = 0;
+  mg_mgr_init(&mgr);
+  ASSERT(mg_mdns_listen(&mgr, mdns_case_fn, (void *) "mdns-ci") != NULL);
+  sender = mg_connect(&mgr, "udp://224.0.0.251:5353", NULL, NULL);
+  ASSERT(sender != NULL);
+  if (!mg_send(sender, pkt, sizeof(pkt))) {
+    MG_INFO(("mDNS multicast send unsupported on this platform, skipping"));
+    mg_mgr_free(&mgr);
+    return;
+  }
+  for (i = 0; i < 200 && s_mdns_case_req_seen == 0; i++) mg_mgr_poll(&mgr, 5);
+  ASSERT(s_mdns_case_req_seen > 0);
+  mg_mgr_free(&mgr);
 }
 
 static void test_udp(void) {
@@ -5957,6 +6012,10 @@ int main(void) {
   s_error = false;
   test_udp();
   DASHBOARD("udp");
+
+  s_error = false;
+  test_mdns_query_local_case();
+  DASHBOARD("mdns_local_case");
 
   s_error = false;
   test_wakeup();
