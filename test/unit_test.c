@@ -5909,6 +5909,110 @@ static void test_wakeup(void) {
 
 extern uint64_t mg_boot_timestamp_ms;
 
+// RFC-6763 5, 6: an SRV or TXT answer is owned by the service instance name
+// (<instance>.<service>.<proto>.local), not by the bare service type.
+void mg_multicast_add(struct mg_connection *c, char *ip);  // not public API
+
+static struct mg_dnssd_record s_mdns_owner_rec;
+static char s_mdns_owner_srv[256], s_mdns_owner_txt[256];
+
+static void mdns_owner_responder_fn(struct mg_connection *c, int ev,
+                                    void *ev_data) {
+  if (ev == MG_EV_MDNS_REQ) {
+    struct mg_mdns_req *req = (struct mg_mdns_req *) ev_data;
+    if (req->rr->atype == MG_DNS_RTYPE_SRV ||
+        req->rr->atype == MG_DNS_RTYPE_TXT) {
+      req->r = &s_mdns_owner_rec;
+      req->is_resp = true;
+    }
+  }
+  (void) c;
+}
+
+// Read an uncompressed name; our own records always start with literal labels
+static void mdns_owner_read_name(const uint8_t *buf, size_t len, size_t ofs,
+                                 char *out, size_t outlen) {
+  size_t o = 0;
+  out[0] = '\0';
+  while (ofs < len && buf[ofs] != 0) {
+    size_t lab = buf[ofs];
+    if (lab > 63 || ofs + 1 + lab >= len || o + lab + 2 >= outlen) return;
+    if (o > 0) out[o++] = '.';
+    memcpy(out + o, buf + ofs + 1, lab);
+    o += lab;
+    out[o] = '\0';
+    ofs += 1 + lab;
+  }
+}
+
+static void mdns_owner_raw_fn(struct mg_connection *c, int ev, void *ev_data) {
+  if (ev == MG_EV_READ && c->recv.len >= sizeof(struct mg_dns_header)) {
+    struct mg_dns_header *h = (struct mg_dns_header *) c->recv.buf;
+    struct mg_dns_rr rr;
+    // Our own query is looped back too; only look at responses
+    if ((mg_ntohs(h->flags) & 0x8000) != 0 && mg_ntohs(h->num_answers) > 0 &&
+        mg_dns_parse_rr(c->recv.buf, c->recv.len, sizeof(*h), false, &rr) > 0) {
+      char *dst = rr.atype == MG_DNS_RTYPE_SRV   ? s_mdns_owner_srv
+                  : rr.atype == MG_DNS_RTYPE_TXT ? s_mdns_owner_txt
+                                                 : NULL;
+      if (dst != NULL)
+        mdns_owner_read_name(c->recv.buf, c->recv.len, sizeof(*h), dst, 256);
+    }
+    mg_iobuf_del(&c->recv, 0, c->recv.len);
+  }
+  (void) ev_data;
+}
+
+static void test_mdns_srv_txt_owner_is_instance(void) {
+  struct mg_mgr mgr;
+  struct mg_connection *observer;
+  int i;
+  // clang-format off
+  uint8_t srvq[] = {
+      0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0,  // header: 1 question
+      7, 'm','y','-','h','o','s','t',
+      5, '_','h','t','t','p',
+      4, '_','t','c','p',
+      5, 'l','o','c','a','l', 0,
+      0, 33, 0, 1,  // type SRV, class IN
+  };
+  // clang-format on
+  uint8_t txtq[sizeof(srvq)];
+
+  memcpy(txtq, srvq, sizeof(srvq));
+  txtq[sizeof(srvq) - 3] = 16;  // type TXT
+  s_mdns_owner_rec.srvcproto = mg_str("_http._tcp");
+  s_mdns_owner_rec.txt = mg_str("\x03k=v");
+  s_mdns_owner_rec.port = 80;
+  s_mdns_owner_srv[0] = s_mdns_owner_txt[0] = '\0';
+
+  mg_mgr_init(&mgr);
+  ASSERT(mg_mdns_listen(&mgr, mdns_owner_responder_fn, (void *) "my-host") !=
+         NULL);
+  // Like the other raw-reply mDNS tests: join the group on a second socket so
+  // it can send the query and read the multicast reply itself.
+  observer = mg_listen(&mgr, "udp://224.0.0.251:5353", mdns_owner_raw_fn, NULL);
+  if (observer == NULL) {
+    MG_INFO(("second mDNS socket unsupported on this platform, skipping"));
+    mg_mgr_free(&mgr);
+    return;
+  }
+  mg_multicast_add(observer, (char *) "224.0.0.251");
+  observer->rem = observer->loc;  // mg_listen() leaves rem unset
+  if (!mg_send(observer, srvq, sizeof(srvq)) ||
+      !mg_send(observer, txtq, sizeof(txtq))) {
+    MG_INFO(("mDNS multicast send unsupported on this platform, skipping"));
+    mg_mgr_free(&mgr);
+    return;
+  }
+  for (i = 0; i < 200 && (s_mdns_owner_srv[0] == '\0' ||
+                          s_mdns_owner_txt[0] == '\0'); i++)
+    mg_mgr_poll(&mgr, 5);
+  ASSERT(strcmp(s_mdns_owner_srv, "my-host._http._tcp.local") == 0);
+  ASSERT(strcmp(s_mdns_owner_txt, "my-host._http._tcp.local") == 0);
+  mg_mgr_free(&mgr);
+}
+
 int main(void) {
   const char *debug_level = getenv("V");
   if (debug_level == NULL) debug_level = "3";
@@ -5978,6 +6082,7 @@ int main(void) {
 
   s_error = false;
   test_dns();
+  test_mdns_srv_txt_owner_is_instance();
   DASHBOARD("dns");
 
   s_error = false;
