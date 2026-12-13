@@ -3916,7 +3916,10 @@ static void test_mdns_close_clears_mgr(void) {
   mg_mgr_init(&mgr);
   ASSERT(mg_mdns_listen(&mgr, fn1, NULL) != NULL);
   ASSERT(mgr.mdns != NULL);
-  mg_close_conn(mgr.mdns);
+  // Close via the poll loop: calling mg_close_conn() directly would free the
+  // connection but leak its socket, leaving port 5353 bound (Windows: 10048).
+  mgr.mdns->is_closing = 1;
+  mg_mgr_poll(&mgr, 0);
   ASSERT(mgr.mdns == NULL);
   // A .local resolve after the listener is gone must fail cleanly (and,
   // under ASan, not touch freed memory) instead of using the dangling
@@ -4284,7 +4287,8 @@ static void test_mdns_resolve_uses_cache(void) {
 
   // Take the responder away: a second resolve for the same name can now
   // only succeed via the cache, not a new round trip.
-  mg_close_conn(responder);
+  responder->is_closing = 1;  // via the poll loop so the socket is closed too
+  mg_mgr_poll(&mgr, 0);
   mg_connect(&mgr, "udp://cache-me.local:2", mdns_cache_client_fn,
             &connected2);
   for (i = 0; i < 50 && connected2 == 0; i++) mg_mgr_poll(&mgr, 5);
