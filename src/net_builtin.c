@@ -460,7 +460,7 @@ static struct ip *tx_ip(struct mg_tcpip_if *ifp, uint8_t *l2_dst, uint8_t proto,
   ip->tos = (uint8_t) (dscp << 2);
   ip->frag = mg_htons(0x4000);  // Don't fragment
   ip->len = mg_htons((uint16_t) (sizeof(*ip) + plen));
-  ip->ttl = 64;
+  ip->ttl = ip_dst == MG_IPV4(224, 0, 0, 251) ? 255 : 64;  // RFC 6762 11
   ip->proto = proto;
   ip->src = ip_src;
   ip->dst = ip_dst;
