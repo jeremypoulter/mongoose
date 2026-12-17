@@ -68,9 +68,10 @@ jobs:
       with:
             ssh-private-key: ${{ secrets.HEALTH_TESTS_SSH_KEY }}
     - run: sudo apt -y update ; sudo apt -y install libmbedtls-dev libwolfssl-dev && test/setup_mqtt_server.sh && make -C test ${{ matrix.target }} > log
+    - if: success() || failure()
+      run: cat log
     - if: (success() || failure()) && env.HEALTH_TESTS_SSH_KEY != ''
       run: |
-        cat log
         test/health.awk < log > json
         scp -o "StrictHostKeyChecking=no" json "root@176.9.217.245:/data/downloads/health/linux${{ matrix.suffix }}_${{ matrix.target }}_${{ matrix.cc }}_${{ matrix.ssl }}_${{ matrix.select }}_$(date +"%Y%m%d").json"
 
@@ -143,9 +144,10 @@ jobs:
           echo "TFLAGS=$TFLAGS -DWOLFSSL_USE_OPTIONS_H" >> "$GITHUB_ENV"
         fi
     - run: if [ "${{ matrix.target }}" == "mip_tap_test" ]; then source ./test/setup_ga_network.sh ; sed -i -e "s/127.0.0.1//" test/mosquitto.conf; cat test/mosquitto.conf; ./test/setup_mqtt_server.sh; fi && sudo apt -y update ; sudo apt -y install libmbedtls-dev libwolfssl-dev && make -C test ${{ matrix.target }} > log
+    - if: success() || failure()
+      run: cat log
     - if: (success() || failure()) && env.HEALTH_TESTS_SSH_KEY != ''
       run: |
-        cat log
         test/health.awk < log > json
         scp -o "StrictHostKeyChecking=no" json "root@176.9.217.245:/data/downloads/health/${{ matrix.target }}_${{ matrix.cc }}_${{ matrix.ssl }}_$(date +"%Y%m%d").json"
 
@@ -231,9 +233,10 @@ jobs:
       with:
             ssh-private-key: ${{ secrets.HEALTH_TESTS_SSH_KEY }}
     - run: make -C test ${{ matrix.target }} IPV6=${{ matrix.ipv6 }} CC=${{ matrix.cc }} > log
+    - if: success() || failure()
+      run: cat log
     - if: (success() || failure()) && env.HEALTH_TESTS_SSH_KEY != ''
       run: |
-        cat log
         test/health.awk < log > json
         scp -o "StrictHostKeyChecking=no" json "root@176.9.217.245:/data/downloads/health/${{ matrix.target }}_${{ matrix.cc }}_${{ matrix.ipv6 }}_$(date +"%Y%m%d").json"
   l289:
@@ -278,9 +281,10 @@ jobs:
     - run: |
         source ./test/setup_ga_network.sh
         make -C test pppoe_tap_test CC=${{ matrix.cc }} IPV6=${{ matrix.ipv6 }} > log
+    - if: success() || failure()
+      run: cat log
     - if: (success() || failure()) && env.HEALTH_TESTS_SSH_KEY != ''
       run: |
-        cat log
         test/health.awk < log > json
         scp -o "StrictHostKeyChecking=no" json "root@176.9.217.245:/data/downloads/health/pppoe-vlan_${{ matrix.cc }}_${{ matrix.ipv6 }}_$(date +"%Y%m%d").json"
 
@@ -301,9 +305,10 @@ jobs:
       with:
             ssh-private-key: ${{ secrets.HEALTH_TESTS_SSH_KEY }}
     - run: make -C test atcmd_test CC=${{ matrix.cc }} > log
+    - if: success() || failure()
+      run: cat log
     - if: (success() || failure()) && env.HEALTH_TESTS_SSH_KEY != ''
       run: |
-        cat log
         test/health.awk < log > json
         scp -o "StrictHostKeyChecking=no" json "root@176.9.217.245:/data/downloads/health/ATcmd_${{ matrix.cc }}_$(date +"%Y%m%d").json"
   atcmd89:
@@ -354,9 +359,10 @@ jobs:
         test/bsd/shm_tap_bridge &
         sleep 2
         make -C test/bsd ${{ matrix.target }} CC=${{ matrix.cc }} > log
+    - if: success() || failure()
+      run: cat log
     - if: (success() || failure()) && env.HEALTH_TESTS_SSH_KEY != ''
       run: |
-        cat log
         test/health.awk < log > json
         scp -o "StrictHostKeyChecking=no" json "root@176.9.217.245:/data/downloads/health/bsd_${{ matrix.cc }}_$(date +"%Y%m%d").json"
 
@@ -472,9 +478,10 @@ jobs:
     - run: brew install mbedtls wolfssl mosquitto gawk # jq openssl already pre-installed
     - run: '"$(brew --prefix mosquitto)/sbin/mosquitto" -c test/mosquitto.conf.macos &'
     - run: make -C test test ASAN_OPTIONS= MBEDTLS=$(echo $(brew --cellar)/mbedtls*/*) OPENSSL=$(echo $(brew --cellar)/openssl*/*) WOLFSSL=$(echo $(brew --cellar)/wolfssl*/*) > log
+    - if: success() || failure()
+      run: cat log
     - if: (success() || failure()) && env.HEALTH_TESTS_SSH_KEY != ''
       run: |
-        cat log
         test/health.awk < log > json
         scp -o "StrictHostKeyChecking=no" json "root@176.9.217.245:/data/downloads/health/macos${{ matrix.suffix }}_test_cc_${{ matrix.ssl }}_${{ matrix.select }}_$(date +"%Y%m%d").json"
 
@@ -502,9 +509,10 @@ jobs:
       with:
             ssh-private-key: ${{ secrets.HEALTH_TESTS_SSH_KEY }}
     - run: if [ "${{ matrix.target }}" == "mingw" ]; then export TFLAGS="$TFLAGS -DNO_ZU_TEST"; fi && ./test/setup_mqtt_server.sh && make -C test ${{ matrix.target }} > log
+    - if: success() || failure()
+      run: cat log
     - if: (success() || failure()) && env.HEALTH_TESTS_SSH_KEY != ''
       run: |
-        cat log
         test/health.awk < log > json
         scp -o "StrictHostKeyChecking=no" json "root@176.9.217.245:/data/downloads/health/windows_${{ matrix.target }}_${{ matrix.cc }}_${{ matrix.ssl }}_${{ matrix.select }}_$(date +"%Y%m%d").json"
 
@@ -544,9 +552,10 @@ jobs:
             ssh-private-key: ${{ secrets.HEALTH_TESTS_SSH_KEY }}
     - run: sudo apt -y update && sudo apt -y install libpcap-dev
     - run: make -C test tutorials CFLAGS_EXTRA="${{ matrix.ssl }}" > log
+    - if: success() || failure()
+      run: cat log
     - if: (success() || failure()) && env.HEALTH_TESTS_SSH_KEY != ''
       run: |
-        cat log
         test/health.awk < log > json
         scp -o "StrictHostKeyChecking=no" json "root@176.9.217.245:/data/downloads/health/tutorials_${{ matrix.ssl }}_$(date +"%Y%m%d").json"
     - run: make -C test clean_tutorials
