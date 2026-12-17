@@ -433,6 +433,19 @@ static uint8_t *build_txt_record(uint8_t *p, struct mg_dnssd_record *r) {
 
 // RFC-6762 16: case-insensitivity --> RFC-1034, 1035
 
+// Send to the mDNS group explicitly rather than reusing c->loc, which only
+// equals the group while the socket stays bound to it. Going through
+// mg_multicast_restore() also maps the multicast MAC under the built-in
+// TCP/IP stack (MG_ENABLE_TCPIP).
+static void mdns_multicast_destination(struct mg_connection *c) {
+  struct mg_addr to;
+  memset(&to, 0, sizeof(to));
+  to.is_ip6 = false;
+  to.addr.ip4 = MG_IPV4(224, 0, 0, 251);
+  to.port = mg_htons(5353);
+  mg_multicast_restore(c, (uint8_t *) &to);
+}
+
 static void handle_mdns_query(struct mg_connection *c) {
   struct mg_dns_header *qh = (struct mg_dns_header *) c->recv.buf;
   struct mg_dns_rr rr;
@@ -572,7 +585,7 @@ static void handle_mdns_query(struct mg_connection *c) {
       p = build_name(respname, p);
       p = build_a_record(c, p, req.addr);
     }
-    if (!req.is_unicast) mg_multicast_restore(c, (uint8_t *) &c->loc);
+    if (!req.is_unicast) mdns_multicast_destination(c);
     mg_send(c, buf, (size_t) (p - buf));  // And send it!
     MG_DEBUG(("%M > %M", mg_print_ip_port, &c->loc, mg_print_ip_port, &c->rem));
     MG_DEBUG(("mDNS %s response sent", req.is_unicast ? "unicast" : "mcast"));
@@ -794,7 +807,7 @@ struct mg_connection *mg_mdns_listen(struct mg_mgr *mgr, mg_event_handler_t fn,
 
 static bool mdns_query(struct mg_connection *c, struct mg_str *name,
                        unsigned int rtype) {
-  mg_multicast_restore(c, (uint8_t *) &c->loc);
+  mdns_multicast_destination(c);
   return dns_send(c, name, rtype, 0, 0);  // RFC-6762 18.1 id = 0, 18.6 RD = 0
 }
 
